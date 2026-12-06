@@ -118,6 +118,9 @@ final class Writer {
             case .delete(let line, let block):
                 try deleteLine(line)
                 if case .table(let table) = block, !dryRun { try markAttachmentDeleted(table.id) }
+                if case .paragraph(let p) = block, !dryRun {
+                    for case .attachment(let ref) in p.content where Self.isDivider(ref) { try markInlineDeleted(ref.id) }
+                }
             case .insert(let line, let blocks):
                 try insertLines(blocks, at: line)
             case .modify(let line, let from, let to):
@@ -135,12 +138,13 @@ final class Writer {
         func ids(_ blocks: [Block]) -> [String: String] {
             var out: [String: String] = [:]
             for case .paragraph(let p) in blocks {
-                for case .attachment(let ref) in p.content { out[ref.id] = ref.kind }
+                for case .attachment(let ref) in p.content { out[ref.id] = Self.isDivider(ref) ? "divider" : ref.kind }
             }
             return out
         }
         let before = ids(old), after = ids(new)
-        if let missing = before.first(where: { after[$0.key] == nil && $0.value != "table" }) {
+        // lokal gepatcht: Trennlinien dürfen wie Tabellen entfernt werden
+        if let missing = before.first(where: { after[$0.key] == nil && $0.value != "table" && $0.value != "divider" }) {
             throw .refused("the edit would remove an attachment (\(missing.value), id \(missing.key)); keep its ![…](attachment:\(missing.key)) placeholder")
         }
         if let unknown = after.first(where: { before[$0.key] == nil }) {
@@ -653,6 +657,17 @@ final class Writer {
 
     /// A table that is removed (not edited: see TableEditor) is marked for deletion the way
     /// Notes does it.
+    static func isDivider(_ ref: AttachmentRef) -> Bool { ref.kind == "inline" && ref.label == "---" }
+
+    func markInlineDeleted(_ id: String) throws(NotesError) {
+        guard !id.isEmpty else { return }
+        let request = NSFetchRequest<NSManagedObject>(entityName: "ICInlineAttachment")
+        request.predicate = NSPredicate(format: "identifier == %@", id)
+        request.fetchLimit = 1
+        guard let attachment = try? context.fetch(request).first else { return }
+        try call(attachment, "markForDeletion") { try NSShim.send(attachment, selector: "markForDeletion") }
+    }
+
     func markAttachmentDeleted(_ id: String) throws(NotesError) {
         guard !id.isEmpty else { return }
         let request = NSFetchRequest<NSManagedObject>(entityName: "ICAttachment")
