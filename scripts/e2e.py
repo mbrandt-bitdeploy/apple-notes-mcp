@@ -4,13 +4,16 @@
 overview → search → create → search → read → describe → append → edit → update → delete,
 then confirms the note sits in Recently Deleted and search no longer finds it. Then archives an
 "MCP Test" folder tree: export to a directory and a .zip, refusals, and a recursive delete. Writes are fenced by
-APPLE_NOTES_MCP_WRITE_GUARD, so only notes titled "MCP Test …" can be touched.
+APPLE_NOTES_MCP_WRITE_GUARD, so only notes titled "MCP Test …" can be touched, and (lokal) by
+APPLE_NOTES_MCP_WRITE_GUARD_ACCOUNT=LocalAccount, so everything happens in the On My Mac account,
+which never syncs. Enable "On My Mac" in Notes' settings first.
 """
 import json, os, re, subprocess, sys, time, uuid
 
 BIN = sys.argv[1] if len(sys.argv) > 1 else ".build/debug/AppleNotesMCP"
 META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}
-env = dict(os.environ, APPLE_NOTES_MCP_WRITE_GUARD="MCP Test ")
+env = dict(os.environ, APPLE_NOTES_MCP_WRITE_GUARD="MCP Test ", APPLE_NOTES_MCP_WRITE_GUARD_ACCOUNT="LocalAccount")
+LOCAL_NOTES = "DefaultFolder-LocalAccount"  # the On My Mac "Notes" folder, by id (two folders are named Notes)
 proc = subprocess.Popen([BIN], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
 counter = 0
 failures = 0
@@ -40,7 +43,7 @@ check("overview depth shows every level", not err and "Showing" not in text.spli
 tag = uuid.uuid4().hex[:8]
 title = f"MCP Test e2e {tag}"
 err, text = call("create_note", markdown=f"# {title}\nFirst line with **bold** and zebra{tag}.\n\n## Tasks\n- [ ] one\nText after the list.\n\n## Notes\nEnd.")
-check("create_note", not err and "uploaded to iCloud" in text, text)
+check("create_note in the local account", not err and "On My Mac (not synced)" in text, text)
 # Results show 8-character id prefixes, and every tool accepts them.
 note_id = re.search(r"id: ([0-9A-F]{8})\b", text).group(1) if not err else ""
 short = note_id
@@ -71,7 +74,7 @@ import datetime
 today = datetime.date.today().isoformat()
 err, text = call("overview", modified_after=today, sort="modified", limit=500)
 check("overview lists today's notes across folders, with sizes", not err and short in text and " chars" in text, text[:300])
-check("a cross-folder list names folders on their own lines, not per note", not err and "\n[Notes]\n" in text and "| Notes |" not in text, text[:300])
+check("a cross-folder list names folders on their own lines, not per note", not err and re.search(r"\n\[[^\]\n]*Notes\]\n", text) and "| Notes |" not in text, text[:300])
 err, text = call("overview", created_after=today)
 check("overview created-date filter", not err and short in text and "created since" in text, text[:200])
 err, text = call("overview", modified_before="2000-01-01")
@@ -85,7 +88,7 @@ check("overview lists undescribed notes with their text", not err and short in t
 err, text = call("describe_note", descriptions=[{"id": note_id, "description": "End-to-end test note"},
                                                  {"id": "00000000-0000-0000-0000-000000000000", "description": "missing"}])
 check("describe_note saves one and reports the missing one", not err and "Saved the description" in text and "Not saved" in text, text)
-err, text = call("overview", folder="Notes")
+err, text = call("overview", folder=LOCAL_NOTES)
 check("overview shows the description", not err and "End-to-end test note" in text, text[:400])
 
 err, text = call("edit_note", id=note_id, insert="- [ ] two", at="Tasks", version=version)
@@ -132,10 +135,10 @@ check("manage_folder rename", not err, text)
 # The store keeps the old name for minutes while Notes is in the background; this process
 # shows the new one right away.
 err, text = call("overview", folder=folder + " renamed")
-check("the new name works right after the rename", not err and text.startswith(folder + " renamed"), text[:200])
+check("the new name works right after the rename", not err and text.split(" — ")[0].endswith(folder + " renamed"), text[:200])
 err, text = call("overview", depth=10)
 check("overview shows the new name, not the old one", f"{folder} renamed (" in text and f"{folder} (" not in text, text[:400])
-err, text = call("move_note", id=note_id, folder="Notes")
+err, text = call("move_note", id=note_id, folder=LOCAL_NOTES)
 check("move_note back to Notes", not err, text)
 err, text = call("manage_folder", action="delete", folder=folder + " renamed")
 check("manage_folder deletes the empty folder", not err, text)
@@ -148,7 +151,7 @@ err, text = call("delete_note", id=note_id)
 check("delete_note", not err and "Recently Deleted" in text, text)
 err, text = call("delete_note", id=note_id)
 check("second delete is refused, not purged", err, text)
-err, text = call("move_note", id=note_id, folder="Notes")
+err, text = call("move_note", id=note_id, folder=LOCAL_NOTES)
 check("move_note restores from Recently Deleted", not err and "Restored" in text, text)
 err, text = call("delete_note", id=note_id)
 check("delete it again after restoring", not err, text)
@@ -196,7 +199,9 @@ err, text = call("manage_folder", action="delete", folder=tree, recursive=True, 
 check("recursive delete refuses a wrong count", err and "expected_notes" in text and "Nothing was deleted" in text, text)
 err, text = call("overview", folder=tree)
 check("nothing moved after the refusal", "— 3 notes" in text, text)
-err, text = call("manage_folder", action="delete", folder="清单", recursive=True, expected_notes=0)
+# Any real top folder will do (lokal: was Ailen's "清单"); the guards must refuse before Notes sees it.
+real_folder = next((m.group(1) for m in re.finditer(r"^(?!MCP Test|Notes \(|\[)(\S[^\n(]*?) \(", call("overview")[1], re.M)), "清单")
+err, text = call("manage_folder", action="delete", folder=real_folder, recursive=True, expected_notes=0)
 check("write guard refuses a real folder tree", err and "write guard" in text, text)
 started = time.time()
 err, text = call("manage_folder", action="delete", folder=tree, recursive=True, expected_notes=3)

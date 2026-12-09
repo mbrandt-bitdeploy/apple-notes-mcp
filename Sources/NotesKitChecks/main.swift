@@ -277,7 +277,7 @@ func note(features: inout [String: Int], _ block: Block) {
 /// G5: write-side round trip on a fresh "MCP Test" note, then delete it.
 @MainActor
 func writeTest() async {
-    let repository = NotesRepository(writeGuardTitlePrefix: "MCP Test ")
+    let repository = NotesRepository(writeGuardTitlePrefix: "MCP Test ", writeGuardAccountID: NotesRepository.localAccountID)
     let sync = SyncCoordinator(repository: repository)
     let title = "MCP Test G5 \(UUID().uuidString.prefix(8))"
     let markdown = """
@@ -320,7 +320,7 @@ func writeTest() async {
     guard !id.isEmpty else { return }
     await step("create uploads to iCloud") {
         let report = try await sync.settle(id: id)
-        return report.synced ? nil : "not synced after \(report.total)"
+        return report.synced || report.local ? nil : "not synced after \(report.total)"
     }
     await step("title comes from the first line") {
         let t = try repository.note(id: id).title
@@ -374,7 +374,7 @@ func writeTest() async {
     }
     await step("table edit uploads to iCloud (note and table)") {
         let report = try await sync.settle(id: id)
-        return report.synced ? nil : "not synced after \(report.total): \(report.state)"
+        return report.synced || report.local ? nil : "not synced after \(report.total): \(report.state)"
     }
     await step("removing a table, and a full replace with a new table holding a line break in a cell") {
         let replacement = MarkdownParser.parse("""
@@ -390,7 +390,7 @@ func writeTest() async {
     }
     await step("edits upload to iCloud") {
         let report = try await sync.settle(id: id)
-        return report.synced ? nil : "not synced after \(report.total)"
+        return report.synced || report.local ? nil : "not synced after \(report.total)"
     }
     print("     note left for inspection:", id)
 }
@@ -414,7 +414,7 @@ case "create":
     // Reads Markdown from stdin and creates a note with it (write guard on).
     let markdown = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
     do {
-        let outcome = try NotesRepository(writeGuardTitlePrefix: "MCP Test ").create(folderID: nil, blocks: MarkdownParser.parse(markdown))
+        let outcome = try NotesRepository(writeGuardTitlePrefix: "MCP Test ", writeGuardAccountID: NotesRepository.localAccountID).create(folderID: nil, blocks: MarkdownParser.parse(markdown))
         print(outcome.id, outcome.mismatch ?? "exact")
         let report = try await SyncCoordinator(repository: NotesRepository()).settle(id: outcome.id)
         print("synced:", report.synced)

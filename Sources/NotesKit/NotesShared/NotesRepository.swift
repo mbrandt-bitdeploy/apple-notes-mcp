@@ -27,9 +27,24 @@ public final class NotesRepository {
     /// While set, writes only touch notes whose title starts with this prefix. Development
     /// builds and the checks set it to "MCP Test " so real notes are never written by accident.
     public var writeGuardTitlePrefix: String?
+    /// lokal: While set, writes only touch notes and folders of the account with this identifier
+    /// ("LocalAccount" = On My Mac), so tests can never reach iCloud notes.
+    public var writeGuardAccountID: String?
 
-    public init(writeGuardTitlePrefix: String? = nil) {
+    public init(writeGuardTitlePrefix: String? = nil, writeGuardAccountID: String? = nil) {
         self.writeGuardTitlePrefix = writeGuardTitlePrefix
+        self.writeGuardAccountID = writeGuardAccountID
+    }
+
+    /// The identifier of the local "On My Mac" account in Notes' store.
+    nonisolated public static let localAccountID = "LocalAccount"
+
+    /// lokal: refuses when the account guard is on and `folder` belongs to another account.
+    func guardAccount(_ folder: NSManagedObject?, _ what: String) throws(NotesError) {
+        guard let wanted = writeGuardAccountID else { return }
+        if folder.flatMap(Self.accountID(of:)) != wanted {
+            throw .refused("refusing to \(what): only the account \(wanted) may be changed while the account write guard is on")
+        }
     }
 
     /// Opened on first use, so the server still answers discovery when access is missing.
@@ -149,7 +164,8 @@ public final class NotesRepository {
         guard let folder = note.value(forKey: "folder") as? NSManagedObject else { throw .failed("note \(id) has no folder") }
         return SyncTarget(
             noteURI: note.objectID.uriRepresentation().absoluteString,
-            folderURI: folder.objectID.uriRepresentation().absoluteString)
+            folderURI: folder.objectID.uriRepresentation().absoluteString,
+            isLocal: Self.accountID(of: folder) == Self.localAccountID)
     }
 
     // MARK: Writing
@@ -277,7 +293,9 @@ public final class NotesRepository {
             throw .refused("refusing to create: the title must start with \"\(prefix)\" while the write guard is on")
         }
         let writer = try writer()
-        let folder = try writer.folder(id: folderID ?? "DefaultFolder-CloudKit")
+        let defaultFolder = writeGuardAccountID.map { "DefaultFolder-" + $0 } ?? "DefaultFolder-CloudKit"
+        let folder = try writer.folder(id: folderID ?? defaultFolder)
+        try guardAccount(folder, "create a note there")
         var created: AnyObject?
         let noteClass = try Loader.cls("ICNote")
         try call(noteClass, "newEmptyNoteInFolder:") {
@@ -321,6 +339,7 @@ public final class NotesRepository {
         // Shared notes are edited like any other: edits are character-level CRDT changes that
         // merge with other participants' edits (verified 2026-10-12 on a note the owner shares).
         if Self.isSharedReadOnly(note) { throw .refused("this note is shared with you read-only") }
+        try guardAccount(note.value(forKey: "folder") as? NSManagedObject, "write")
         if let prefix = writeGuardTitlePrefix, (note.value(forKey: "title") as? String)?.hasPrefix(prefix) != true {
             throw .refused("refusing to write: only notes titled \"\(prefix)…\" may be written while the write guard is on")
         }
@@ -610,10 +629,12 @@ public final class NotesRepository {
         if let prefix = writeGuardTitlePrefix, !snapshot.title.hasPrefix(prefix) {
             throw .refused("refusing to delete: only notes titled \"\(prefix)…\" may be changed while the write guard is on")
         }
+        try guardAccount(try store().note(id: id).value(forKey: "folder") as? NSManagedObject, "delete")
         let target = try syncTarget(id: id)
         let trash = try trashFolderURI(forNote: id)
         func inTrash() throws(NotesError) -> Bool {
-            try AppleScript.run("tell application \"Notes\" to (id of notes of folder id \"\(trash)\") contains \"\(target.noteURI)\"") == "true"
+            // lokal: Notes hides an empty Recently Deleted, and addressing it then fails (-1728).
+            try AppleScript.run("tell application \"Notes\" to if exists folder id \"\(trash)\" then return (id of notes of folder id \"\(trash)\") contains \"\(target.noteURI)\"\nreturn false") == "true"
         }
         if try inTrash() { throw .refused("Notes already has this note in Recently Deleted; deleting it again would erase it for good") }
         try AppleScript.run("tell application \"Notes\" to delete note id \"\(target.noteURI)\"")

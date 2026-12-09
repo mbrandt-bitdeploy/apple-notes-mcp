@@ -89,6 +89,8 @@ public struct CloudState: Sendable, Equatable {
 struct SyncTarget: Sendable {
     var noteURI: String
     var folderURI: String
+    /// lokal: the note is in the On My Mac account, which never syncs.
+    var isLocal = false
 }
 
 /// Result of a write: the note's id and new version, and a mismatch description when the

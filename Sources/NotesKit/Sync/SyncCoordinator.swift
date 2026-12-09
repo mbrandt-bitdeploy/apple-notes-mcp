@@ -19,6 +19,10 @@ public final class SyncCoordinator {
         let clock = ContinuousClock()
         let start = clock.now
         let target = try repository.syncTarget(id: id)
+        // lokal: notes in the On My Mac account never upload; waiting would only time out.
+        if target.isLocal {
+            return SyncReport(synced: false, nudge: .zero, total: clock.now - start, state: CloudState(local: 0, synced: 0), local: true)
+        }
         // Address the folder by id: after a move, `container of note` can come back as missing value.
         try AppleScript.run(
             "tell application \"Notes\" to move note id \"\(target.noteURI)\" to folder id \"\(target.folderURI)\"")
@@ -46,4 +50,6 @@ public struct SyncReport: Sendable {
     public var nudge: Duration
     public var total: Duration
     public var state: CloudState
+    /// lokal: the note is in the On My Mac account, which never syncs.
+    public var local: Bool = false
 }

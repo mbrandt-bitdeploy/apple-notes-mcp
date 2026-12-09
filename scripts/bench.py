@@ -40,7 +40,7 @@ TASKS = {
 
 def run(command: str, prompt: str, workdir: str) -> dict:
     config = {"mcpServers": {"notes": {"command": shlex.split(command)[0], "args": shlex.split(command)[1:],
-                                       "env": {"APPLE_NOTES_MCP_WRITE_GUARD": "MCP Test "}}}}
+                                       "env": {"APPLE_NOTES_MCP_WRITE_GUARD": "MCP Test ", "APPLE_NOTES_MCP_WRITE_GUARD_ACCOUNT": "LocalAccount"}}}}
     path = os.path.join(workdir, "mcp.json")
     with open(path, "w") as f:
         json.dump(config, f)

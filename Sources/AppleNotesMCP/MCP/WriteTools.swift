@@ -16,8 +16,8 @@ func writeReport(_ verb: String, _ outcome: WriteOutcome, notes: NotesContext) a
         sync = try await notes.sync.settle(id: outcome.id)
         rebuilt = true
     }
-    var cloud = sync.synced
-        ? "uploaded to iCloud"
+    var cloud = sync.local ? "saved in the local account On My Mac (not synced)"
+        : sync.synced ? "uploaded to iCloud"
         : "saved on this Mac; iCloud has not taken it yet (Notes will upload it later)"
     if rebuilt {
         cloud += "; the edited table was rebuilt so iCloud would take it, which reset formatting inside its cells"
@@ -231,7 +231,8 @@ struct MoveNoteTool: Tool {
             let sync = try await notes.sync.settle(id: id)
             let verb = moved.restored ? "Restored" : "Moved"
             return ToolResult("\(verb) \"\(moved.title)\" from \(moved.from) to \(moved.to). id: \(ShortID.of(id)) | "
-                + (sync.synced ? "uploaded to iCloud." : "saved on this Mac; iCloud has not taken it yet (Notes will upload it later)."))
+                + (sync.local ? "saved in the local account On My Mac (not synced)."
+                    : sync.synced ? "uploaded to iCloud." : "saved on this Mac; iCloud has not taken it yet (Notes will upload it later)."))
         }
     }
 }

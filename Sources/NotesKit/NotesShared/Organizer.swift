@@ -37,6 +37,10 @@ extension NotesRepository {
         if (note.value(forKey: "markedForDeletion") as? Bool) == true { throw .refused("this note is deleted") }
         let noteURI = note.objectID.uriRepresentation().absoluteString
         let source = note.value(forKey: "folder") as? NSManagedObject
+        try guardAccount(source, "move this note")
+        if let wanted = writeGuardAccountID, target.accountID != wanted {
+            throw .refused("refusing to move: the target folder is not in the account \(wanted) (account write guard)")
+        }
         let restoring = try isInTrashInNotes(noteURI: noteURI, note: note)
         if !restoring, let source, source.objectID.uriRepresentation().absoluteString == target.uri {
             throw .refused("the note is already in \(target.path)")
@@ -67,7 +71,7 @@ extension NotesRepository {
         let trashes = try fetch(store, "ICFolder", NSPredicate(format: "folderType == 1 AND markedForDeletion == NO"))
         for trash in trashes {
             let uri = trash.objectID.uriRepresentation().absoluteString
-            if try AppleScript.run("tell application \"Notes\" to (id of notes of folder id \"\(uri)\") contains \"\(noteURI)\"") == "true" { return true }
+            if try AppleScript.run("tell application \"Notes\" to if exists folder id \"\(uri)\" then return (id of notes of folder id \"\(uri)\") contains \"\(noteURI)\"\nreturn false") == "true" { return true }
         }
         return false
     }
@@ -96,10 +100,21 @@ extension NotesRepository {
                 throw .notFound("folder \"\(parentPath)\": create it first, one level per call")
             }
             if Self.isSharedFolder(parent) { throw .refused("folders are not created inside shared folders here") }
+            try guardAccount(parent, "create a folder there")
             container = "folder id \"\(parent.objectID.uriRepresentation().absoluteString)\""
             siblings = try children(of: parent, in: store)
         } else {
-            guard let account = try defaultAccount(in: store) else { throw .failed("no Notes account found") }
+            let account: NSManagedObject
+            if let wanted = writeGuardAccountID {
+                // lokal: under the account guard, top-level folders go into the guarded account.
+                guard let guarded = try fetch(store, "ICAccount", NSPredicate(format: "identifier == %@ AND markedForDeletion == NO", wanted)).first else {
+                    throw .refused("the guarded account \(wanted) is not enabled in Notes")
+                }
+                account = guarded
+            } else {
+                guard let found = try defaultAccount(in: store) else { throw .failed("no Notes account found") }
+                account = found
+            }
             container = "account id \"\(account.objectID.uriRepresentation().absoluteString)\""
             siblings = try fetch(store, "ICFolder", NSPredicate(format: Self.visibleFolder + " AND parent == nil AND account == %@ AND folderType == 0", account))
         }
@@ -250,7 +265,7 @@ extension NotesRepository {
         let folderIDs = tree.reversed().map { $0.value(forKey: "identifier") as? String ?? "" }
 
         func trashed() throws(NotesError) -> Set<String> {
-            Set(try AppleScript.runList("tell application \"Notes\" to get id of notes of folder id \"\(trash)\""))
+            Set(try AppleScript.runList("tell application \"Notes\" to if exists folder id \"\(trash)\" then return id of notes of folder id \"\(trash)\"\nreturn {}"))
         }
         let wanted = Set(targets.map(\.uri))
         if !wanted.isDisjoint(with: try trashed()) {
@@ -344,13 +359,19 @@ extension NotesRepository {
         } catch .notFound {
             let parts = FolderPath.split(reference)
             guard !parts.isEmpty else { throw .notFound("folder \"\(reference)\"") }
-            let specifier = parts.reversed().map { "folder \(AppleScript.quoted($0))" }.joined(separator: " of ") + " of default account"
+            // lokal: under the account guard, a just-created folder lives in the guarded account.
+            var accountSpecifier = "default account"
+            if let wanted = writeGuardAccountID,
+               let account = try fetch(store, "ICAccount", NSPredicate(format: "identifier == %@ AND markedForDeletion == NO", wanted)).first {
+                accountSpecifier = "account id \"\(account.objectID.uriRepresentation().absoluteString)\""
+            }
+            let specifier = parts.reversed().map { "folder \(AppleScript.quoted($0))" }.joined(separator: " of ") + " of " + accountSpecifier
             guard let uri = try? AppleScript.run("tell application \"Notes\" to get id of \(specifier)") else {
                 throw .notFound("folder \"\(reference)\"; call overview to see folder paths")
             }
             // Only a folder Notes just created gets here; its parent (in the store) decides sharing.
             let parentShared = parts.count > 1 ? ((try? folderObject(FolderPath.join(Array(parts.dropLast())), in: store)).map(Self.isSharedFolder) ?? false) : false
-            return FolderTarget(uri: uri, path: FolderPath.join(parts), accountID: nil, isShared: parentShared)
+            return FolderTarget(uri: uri, path: FolderPath.join(parts), accountID: writeGuardAccountID, isShared: parentShared)
         }
     }
 
@@ -363,6 +384,7 @@ extension NotesRepository {
     private func guardChangeable(_ folder: NSManagedObject, allowShared: Bool) throws(NotesError) {
         if folder.value(forKey: "identifier") as? String == "DefaultFolder-CloudKit" { throw .refused("the default Notes folder cannot be renamed or deleted") }
         if Self.isTrash(folder) { throw .refused("Recently Deleted cannot be changed") }
+        try guardAccount(folder, "change this folder")
         if Self.isSharedFolder(folder), !allowShared {
             throw .refused("this folder is shared; renaming it changes it for everyone. Ask the user, then pass allow_shared: true (shared folders are never deleted here)")
         }

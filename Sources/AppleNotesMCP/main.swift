@@ -52,7 +52,9 @@ let instructions = """
 
 // While set (development and checks), writes only touch notes whose title starts with it.
 let writeGuard = ProcessInfo.processInfo.environment["APPLE_NOTES_MCP_WRITE_GUARD"]
-let repository = NotesRepository(writeGuardTitlePrefix: writeGuard)
+// lokal: APPLE_NOTES_MCP_WRITE_GUARD_ACCOUNT=LocalAccount fences all writes into On My Mac.
+let writeGuardAccount = ProcessInfo.processInfo.environment["APPLE_NOTES_MCP_WRITE_GUARD_ACCOUNT"].flatMap { $0.isEmpty ? nil : $0 }
+let repository = NotesRepository(writeGuardTitlePrefix: writeGuard, writeGuardAccountID: writeGuardAccount)
 let notes = NotesContext(
     repository: repository, sync: SyncCoordinator(repository: repository), search: FullTextSearch(), index: DescriptionIndex())
 

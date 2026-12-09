@@ -123,22 +123,34 @@ struct OverviewTool: Tool {
         func isInside(_ f: FolderSnapshot, _ parent: FolderSnapshot) -> Bool {
             f.names.count > parent.names.count && Array(f.names.prefix(parent.names.count)) == parent.names
         }
+        // lokal: with several accounts, names start with the account name, which is not a folder.
+        // It must not use up a level, or depth 1 shows nothing; it becomes a heading instead.
+        let folderNames = Set(folders.map(\.names))
+        let accountPrefixed = folders.contains { $0.names.count > 1 } && !folders.contains { $0.names.count == 1 }
+            && folders.allSatisfy { !folderNames.contains([$0.names[0]]) }
+        let offset = accountPrefixed ? 1 : 0
+        func level(_ f: FolderSnapshot) -> Int { f.names.count - offset }
         let total = folders.reduce(0) { $0 + $1.noteCount }, totalDescribed = described.values.reduce(0, +)
-        let deeper = folders.contains { $0.names.count > depth }
+        let deeper = folders.contains { level($0) > depth }
         var lines = ["\(total) notes in \(folders.count) folders, \(totalDescribed) described."
             + (deeper ? " Showing \(depth) level\(depth == 1 ? "" : "s"); pass depth for more, or a folder to list its notes." : "")
             + " Refer to a folder by its path, such as Parent/Child."]
-        for f in folders where f.names.count <= depth {
+        var currentAccount: String?
+        for f in folders where level(f) <= depth {
+            if accountPrefixed, f.names[0] != currentAccount {
+                currentAccount = f.names[0]
+                lines.append("[\(f.names[0])]")
+            }
             var counts = "\(f.noteCount)"
             if let d = described[f.id], d > 0 { counts += ", \(d) described" }
-            if f.names.count == depth {
+            if level(f) == depth {
                 let hidden = folders.filter { isInside($0, f) }
                 if !hidden.isEmpty {
                     counts += "; \(hidden.count) subfolder\(hidden.count == 1 ? "" : "s"), \(f.noteCount + hidden.reduce(0) { $0 + $1.noteCount }) in all"
                 }
             }
             let id = (paths[f.path]?.count ?? 0) > 1 ? " [id \(ShortID.of(f.id))]" : ""
-            lines.append(String(repeating: "  ", count: f.names.count - 1) + "\(f.name) (\(counts))\(id)")
+            lines.append(String(repeating: "  ", count: level(f) - 1) + "\(f.name) (\(counts))\(id)")
         }
         return lines.joined(separator: "\n")
     }
