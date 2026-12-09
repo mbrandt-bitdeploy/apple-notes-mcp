@@ -607,6 +607,74 @@ final class Writer {
         working.insert(string, at: index)
     }
 
+    // MARK: Hashtags (lokal)
+
+    static let hashtagUTI = "com.apple.notes.inlinetextattachment.hashtag"
+
+    /// Appends real hashtags at the end of the note, the way Notes places tags typed there:
+    /// on the last line when it holds only tags, otherwise on a new line. `texts` are tag names
+    /// without "#". The inline attachments are created before the editing session opens, as
+    /// table attachments are.
+    func appendHashtags(_ texts: [String]) throws(NotesError) {
+        guard !texts.isEmpty else { return }
+        guard let markerClass = NSClassFromString("ICTTAttachment") as? NSObject.Type else {
+            throw .frameworkChanged("missing class ICTTAttachment")
+        }
+        let inlineClass = try Loader.cls("ICInlineAttachment")
+        var markers: [NSObject] = []
+        for text in texts {
+            var created: AnyObject?
+            let selector = "newHashtagAttachmentWithIdentifier:hashtagText:creatingHashtagIfNecessary:note:parentAttachment:"
+            try call(inlineClass, selector) {
+                try NSShim.send(inlineClass, selector: selector, object: UUID().uuidString, object: text, boolean: true,
+                                object: note, object: nil, result: &created)
+            }
+            guard let attachment = created as? NSObject, let id = attachment.value(forKey: "identifier") as? String else {
+                throw .frameworkChanged("\(selector) returned no attachment")
+            }
+            let marker = markerClass.init()
+            marker.setValue(id, forKey: "attachmentIdentifier")
+            marker.setValue(Self.hashtagUTI, forKey: "attachmentUTI")
+            markers.append(marker)
+        }
+
+        let string = try current
+        let lines = try lineRanges()
+        let last = lines[lines.count - 1]
+        let lastText = (string.string as NSString).substring(with: last)
+        var lastIsTagLine = !lastText.trimmingCharacters(in: .whitespaces).isEmpty
+        string.enumerateAttributes(in: last) { attributes, range, _ in
+            let text = (string.string as NSString).substring(with: range)
+            let marker = attributes[Reader.attachmentKey] as? NSObject
+            let isTag = (marker?.value(forKey: "attachmentUTI") as? String) == Self.hashtagUTI
+            if !isTag, !text.trimmingCharacters(in: .whitespaces).isEmpty { lastIsTagLine = false }
+        }
+
+        let style: NSObject
+        if lastIsTagLine, let existing = try styleOfLine(last) { style = existing }
+        else { style = try Self.paragraphStyle(kind: .body, indent: 0, quote: 0, basedOn: nil) }
+        let plain: [NSAttributedString.Key: Any] = [Self.styleKey: style]
+        let built = NSMutableAttributedString()
+        if lastIsTagLine {
+            if !lastText.hasSuffix(" ") { built.append(NSAttributedString(string: " ", attributes: plain)) }
+        } else if last.length > 0 || lines.count > 1 {
+            // The newline that ends the old last line keeps that line's style.
+            let joinStyle: NSObject
+            if let existing = try styleOfLine(last) { joinStyle = existing } else { joinStyle = style }
+            built.append(NSAttributedString(string: "\n", attributes: [Self.styleKey: joinStyle]))
+        }
+        for (index, marker) in markers.enumerated() {
+            if index > 0 { built.append(NSAttributedString(string: " ", attributes: plain)) }
+            built.append(NSAttributedString(string: "\u{FFFC}", attributes: [Self.styleKey: style, Reader.attachmentKey: marker]))
+        }
+
+        try call(note, "beginEditing") { try NSShim.send(note, selector: "beginEditing") }
+        try insert(built, at: NSMaxRange(last))
+        note.setValue(Date(), forKey: "modificationDate")
+        try call(note, "endEditing") { try NSShim.send(note, selector: "endEditing") }
+        try call(note, "saveNoteData") { try NSShim.send(note, selector: "saveNoteData") }
+    }
+
     // MARK: Tables
 
     func createTable(_ table: Table) throws(NotesError) -> NSObject {

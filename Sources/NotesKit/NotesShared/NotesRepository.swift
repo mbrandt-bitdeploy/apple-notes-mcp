@@ -220,6 +220,57 @@ public final class NotesRepository {
         return try verify(id: id, target: blocks)
     }
 
+    /// lokal: Adds real hashtags at the end of a note. Tags the note already has are skipped
+    /// (compared case-insensitively, without "#"). Returns the outcome and the tags added.
+    public func addTags(id: String, tags: [String]) throws(NotesError) -> (WriteOutcome, added: [String]) {
+        var wanted: [String] = []
+        for raw in tags {
+            let tag = raw.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+            guard !tag.isEmpty else { continue }
+            if tag.rangeOfCharacter(from: .whitespacesAndNewlines) != nil { throw .refused("a tag cannot contain spaces: \"\(raw)\"") }
+            if !wanted.contains(where: { $0.lowercased() == tag.lowercased() }) { wanted.append(tag) }
+        }
+        guard !wanted.isEmpty else { throw .refused("no tags given") }
+        let writer = try writer()
+        let note = try writer.note(id: id)
+        writer.context.refresh(note, mergeChanges: false)
+        try guardWritable(note)
+        let edit = try Writer(note: note, context: writer.context)
+        let before = try Reader(context: writer.context).blocks(try edit.current)
+        let have = Set(Self.hashtags(in: before).map { $0.lowercased() })
+        let missing = wanted.filter { !have.contains($0.lowercased()) }
+        if missing.isEmpty {
+            return (WriteOutcome(id: id, version: Self.version(of: before), title: try self.note(id: id).title, mismatch: nil), [])
+        }
+        try backup(note, id: id)
+        do {
+            try edit.appendHashtags(missing)
+            try writer.save()
+        } catch {
+            writer.context.rollback()
+            writer.context.refresh(note, mergeChanges: false)
+            throw error
+        }
+        let written = try blocks(id: id)
+        let now = Set(Self.hashtags(in: written).map { $0.lowercased() })
+        let absent = missing.filter { !now.contains($0.lowercased()) }
+        let outcome = WriteOutcome(
+            id: id, version: Self.version(of: written), title: try self.note(id: id).title,
+            mismatch: absent.isEmpty ? nil : "tags not found after writing: " + absent.joined(separator: ", "))
+        return (outcome, missing)
+    }
+
+    /// Tag names (without "#") of the hashtag attachments in a body.
+    static func hashtags(in blocks: [Block]) -> [String] {
+        var out: [String] = []
+        for case .paragraph(let p) in blocks {
+            for case .attachment(let ref) in p.content where ref.kind == "hashtag" {
+                out.append(ref.label.trimmingCharacters(in: CharacterSet(charactersIn: "#")))
+            }
+        }
+        return out
+    }
+
     /// Creates a note in a folder (default: the iCloud "Notes" folder) with the given body.
     public func create(folderID: String?, blocks: [Block]) throws(NotesError) -> WriteOutcome {
         if let prefix = writeGuardTitlePrefix, !Self.firstLine(blocks).hasPrefix(prefix) {

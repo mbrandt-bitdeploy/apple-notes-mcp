@@ -60,7 +60,7 @@ let server = Server(
     info: ServerInfo(name: "apple-notes-mcp", version: version, instructions: instructions),
     tools: [
         OverviewTool(notes: notes), SearchTool(notes: notes), ReadNoteTool(notes: notes), DescribeNoteTool(notes: notes),
-        CreateNoteTool(notes: notes), EditNoteTool(notes: notes), DeleteNoteTool(notes: notes), MoveNoteTool(notes: notes),
+        CreateNoteTool(notes: notes), EditNoteTool(notes: notes), DeleteNoteTool(notes: notes), MoveNoteTool(notes: notes), AddTagsTool(notes: notes),
         ManageFolderTool(notes: notes), ReadAttachmentTool(notes: notes),
     ])
 await StdioTransport.run(server)

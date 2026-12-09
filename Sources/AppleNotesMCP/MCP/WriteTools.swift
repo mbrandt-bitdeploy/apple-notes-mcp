@@ -180,6 +180,35 @@ struct DeleteNoteTool: Tool {
     }
 }
 
+/// lokal: real Notes tags, without the Shortcuts detour through Notes' search.
+struct AddTagsTool: Tool {
+    let notes: NotesContext
+    let name = "add_tags"
+    let title: String? = "Add tags"
+    let description = "Adds real tags at the end of a note; tags it already has are skipped."
+    let inputSchema = schema([
+        "id": stringProperty("Note id"),
+        "tags": ["type": "array", "items": ["type": "string"], "description": "Tag names, with or without #"],
+    ], required: ["id", "tags"])
+    let annotations = ToolAnnotations(idempotent: true)
+
+    func call(_ arguments: [String: JSONValue]) async throws -> ToolResult {
+        let ref = try Arguments(arguments).string("id")
+        guard case .array(let items)? = arguments["tags"] else { throw MCPError.invalidParams("tags must be an array of strings") }
+        var tags: [String] = []
+        for item in items {
+            guard case .string(let tag) = item else { throw MCPError.invalidParams("tags must be an array of strings") }
+            tags.append(tag)
+        }
+        return try await writeResult {
+            let id = try await notes.repository.resolveNoteID(ref)
+            let (outcome, added) = try await notes.repository.addTags(id: id, tags: tags)
+            if added.isEmpty { return ToolResult("\"\(outcome.title)\" already has these tags. id: \(ShortID.of(id))") }
+            return try await writeReport("Tagged (" + added.map { "#" + $0 }.joined(separator: " ") + ")", outcome, notes: notes)
+        }
+    }
+}
+
 struct MoveNoteTool: Tool {
     let notes: NotesContext
     let name = "move_note"

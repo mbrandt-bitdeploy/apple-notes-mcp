@@ -119,6 +119,15 @@ static SEL ShimSelector(id target, NSString *name, NSError **error) {
     return ok;
 }
 
++ (BOOL)send:(id)target selector:(NSString *)selector object:(id)first object:(id)second boolean:(BOOL)flag object:(id)third object:(id)fourth result:(id _Nullable * _Nonnull)result error:(NSError **)error {
+    SEL sel = ShimSelector(target, selector, error);
+    if (!sel) return NO;
+    __block id value = nil;
+    BOOL ok = [self performBlock:^{ value = ((id (*)(id, SEL, id, id, BOOL, id, id))objc_msgSend)(target, sel, first, second, flag, third, fourth); } error:error];
+    *result = value;
+    return ok;
+}
+
 + (BOOL)send:(id)target selector:(NSString *)selector object:(id)argument unsignedInteger:(NSUInteger)first unsignedInteger:(NSUInteger)second error:(NSError **)error {
     SEL sel = ShimSelector(target, selector, error);
     if (!sel) return NO;

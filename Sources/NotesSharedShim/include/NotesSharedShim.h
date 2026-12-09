@@ -39,6 +39,9 @@ NS_ASSUME_NONNULL_BEGIN
 + (BOOL)send:(id)target selector:(NSString *)selector boolean:(BOOL)flag error:(NSError **)error;
 /// Void send with one object, e.g. -[ICCloudSyncingObject updateChangeCountWithReason:].
 + (BOOL)send:(id)target selector:(NSString *)selector object:(id)argument error:(NSError **)error;
+/// Object-returning send with (object, object, BOOL, object, nullable object), e.g.
+/// +[ICInlineAttachment newHashtagAttachmentWithIdentifier:hashtagText:creatingHashtagIfNecessary:note:parentAttachment:].
++ (BOOL)send:(id)target selector:(NSString *)selector object:(id)first object:(id)second boolean:(BOOL)flag object:(id)third object:(nullable id)fourth result:(id _Nullable * _Nonnull)result error:(NSError **)error;
 /// Supplies -[NSMutableAttributedString ic_convertParagraphStyleToBodyInRange:], which
 /// -[ICNote addTableAttachmentWithText:] calls. Notes gets it from NotesEditor.framework, but
 /// loading that framework makes later mid-note edits save a truncated body, so NotesKit
