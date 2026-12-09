@@ -295,7 +295,9 @@ public enum ExportFiles {
     static func zip(_ directory: URL, to archive: URL) async throws(NotesError) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        process.arguments = ["-c", "-k", "--sequesterRsrc", "--keepParent", directory.path, archive.path]
+        // lokal: no resource forks or extended attributes; with --sequesterRsrc any file carrying an
+        // xattr (com.apple.provenance) added __MACOSX/._* entries to the zip.
+        process.arguments = ["-c", "-k", "--norsrc", "--noextattr", "--keepParent", directory.path, archive.path]
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice

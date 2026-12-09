@@ -119,6 +119,16 @@ check("edit_note rewrite, with a new table holding a line break in a cell", not 
 err, text = call("read_note", id=note_id)
 check("rewritten body reads back, the cell's line break included", "Rewritten body.\n| A | B |\n| --- | --- |\n| 1 | 2<br>two |" in text, text)
 
+# lokal: add_tags creates real hashtags by note id (the tag "mcptest" stays in the local account's tag list).
+err, text = call("add_tags", id=note_id, tags=["mcptest", "#MCPTEST"])
+check("add_tags adds a tag once, ignoring case and #", not err and "Tagged (#mcptest)" in text and "On My Mac" in text, text)
+err, text = call("read_note", id=note_id)
+check("the tag reads back as a hashtag attachment at the end", not err and text.rstrip().endswith(")") and "![hashtag: #mcptest](attachment:" in text, text[-300:])
+err, text = call("add_tags", id=note_id, tags=["mcptest"])
+check("add_tags again changes nothing", not err and "already has these tags" in text, text)
+err, text = call("add_tags", id=note_id, tags=["two words"])
+check("add_tags refuses a tag with a space", err and "cannot contain spaces" in text, text)
+
 folder = f"MCP Test e2e folder {tag}"
 err, text = call("manage_folder", action="create", folder=folder)
 check("manage_folder create", not err, text)

@@ -122,7 +122,7 @@ func zipNameCheck() {
         try files.createDirectory(at: source.appendingPathComponent("子文件夹"), withIntermediateDirectories: true)
         try Data("内容".utf8).write(to: source.appendingPathComponent("子文件夹/笔记.md"))
         try Data("ascii".utf8).write(to: source.appendingPathComponent("manifest.md"))
-        guard ditto(["-c", "-k", "--sequesterRsrc", "--keepParent", source.path, archive.path]) == 0 else { return expect(false, "ditto failed") }
+        guard ditto(["-c", "-k", "--norsrc", "--noextattr", "--keepParent", source.path, archive.path]) == 0 else { return expect(false, "ditto failed") }
         try ExportFiles.markNamesAsUTF8(archive)
         let bytes = [UInt8](try Data(contentsOf: archive))
         func flags(_ signature: [UInt8], at offset: Int) -> [UInt8] {
